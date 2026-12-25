@@ -95,10 +95,11 @@ func (c *Config) buildInboundUpdates(users []*common.User) (map[string]*Inbound,
 		for tag, inbound := range inboundByTag {
 			account, isActive := isActiveInbound(inbound, userInbounds, settings)
 			update := updates[tag]
+			scoped := scopedEmail(userEmail, tag)
 			if isActive {
-				update.accounts = append(update.accounts, account)
+				update.accounts = append(update.accounts, withEmail(account, scoped))
 			} else {
-				update.removeEmailSet[userEmail] = struct{}{}
+				update.removeEmailSet[scoped] = struct{}{}
 			}
 		}
 	}
@@ -137,7 +138,9 @@ func (i *Inbound) syncUsers(users []*common.User) {
 					log.Println("error for user", user.GetEmail(), ":", err)
 					continue
 				}
-				i.clients[user.GetEmail()] = account
+				email := scopedEmail(user.GetEmail(), i.Tag)
+				account.Email = email
+				i.clients[email] = account
 			}
 		}
 
@@ -152,7 +155,9 @@ func (i *Inbound) syncUsers(users []*common.User) {
 					log.Println("error for user", user.GetEmail(), ":", err)
 					continue
 				}
-				i.clients[user.GetEmail()] = account
+				email := scopedEmail(user.GetEmail(), i.Tag)
+				account.Email = email
+				i.clients[email] = account
 			}
 		}
 
@@ -162,7 +167,10 @@ func (i *Inbound) syncUsers(users []*common.User) {
 				continue
 			}
 			if slices.Contains(user.Inbounds, i.Tag) {
-				i.clients[user.GetEmail()] = api.NewTrojanAccount(user)
+				account := api.NewTrojanAccount(user)
+				email := scopedEmail(user.GetEmail(), i.Tag)
+				account.Email = email
+				i.clients[email] = account
 			}
 		}
 
@@ -175,8 +183,10 @@ func (i *Inbound) syncUsers(users []*common.User) {
 				}
 				if slices.Contains(user.Inbounds, i.Tag) {
 					account := api.NewShadowsocksAccount(user)
+					email := scopedEmail(user.GetEmail(), i.Tag)
+					account.Email = email
 					newAccount := checkShadowsocks2022(method, *account)
-					i.clients[user.GetEmail()] = &newAccount
+					i.clients[email] = &newAccount
 				}
 			}
 		} else {
@@ -185,7 +195,10 @@ func (i *Inbound) syncUsers(users []*common.User) {
 					continue
 				}
 				if slices.Contains(user.Inbounds, i.Tag) {
-					i.clients[user.GetEmail()] = api.NewShadowsocksTcpAccount(user)
+					account := api.NewShadowsocksTcpAccount(user)
+					email := scopedEmail(user.GetEmail(), i.Tag)
+					account.Email = email
+					i.clients[email] = account
 				}
 			}
 		}
@@ -196,7 +209,10 @@ func (i *Inbound) syncUsers(users []*common.User) {
 				continue
 			}
 			if slices.Contains(user.Inbounds, i.Tag) {
-				i.clients[user.GetEmail()] = api.NewHysteriaAccount(user)
+				account := api.NewHysteriaAccount(user)
+				email := scopedEmail(user.GetEmail(), i.Tag)
+				account.Email = email
+				i.clients[email] = account
 			}
 		}
 	}
