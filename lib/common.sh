@@ -132,7 +132,7 @@ temp_root_dir() {
     elif [ -n "${APP_NAME:-}" ]; then
         root="/var/lib/$APP_NAME/tmp"
     else
-        root="/var/lib/vexus-pg-scripts/tmp"
+        root="/var/lib/pasarguard-scripts/tmp"
     fi
 
     mkdir -p "$root"
@@ -192,7 +192,7 @@ create_temp_file_in_dir() {
 
 # Fetch the latest commit SHA for a remote branch via the GitHub REST API.
 resolve_remote_commit_sha() {
-    local repo="${1:-sellerrest/node}"
+    local repo="${1:-PasarGuard/scripts}"
     local branch="${2:-main}"
     local response=""
     local sha=""

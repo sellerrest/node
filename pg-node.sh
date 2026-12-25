@@ -10,7 +10,7 @@ REQUIRED_SHARED_LIBS="common.sh system.sh docker.sh github.sh"
 # auto-refreshed below; a checkout's libs are used as-is.
 running_from_checkout=true
 if [ ! -f "$SHARED_LIB_DIR/common.sh" ]; then
-    SHARED_LIB_DIR="/usr/local/lib/vexus-pg-scripts/lib"
+    SHARED_LIB_DIR="/usr/local/lib/pasarguard-scripts/lib"
     running_from_checkout=false
 fi
 
@@ -19,8 +19,8 @@ fi
 # succeeds, so a partial/failed refresh never leaves a half-updated set and any
 # existing copy is preserved on failure.
 bootstrap_pg_node_shared_libs() {
-    local fetch_repo="sellerrest/node"
-    local bootstrap_dir="/usr/local/lib/vexus-pg-scripts/lib"
+    local fetch_repo="PasarGuard/scripts"
+    local bootstrap_dir="/usr/local/lib/pasarguard-scripts/lib"
     local tmp_dir=""
     local shared_lib=""
 
@@ -84,7 +84,7 @@ validate_app_name() {
 
 # Handle global options
 AUTO_CONFIRM=false
-APP_NAME="pg-node"
+APP_NAME=""
 CUSTOM_NAME_SET=false
 ARGS=()
 while [[ $# -gt 0 ]]; do
@@ -283,7 +283,7 @@ install_node_script() {
         sed -i "s|^APP_NAME=.*|APP_NAME=\"$APP_NAME\"|" "$TEMP_FILE"
     fi
 
-    install_shared_libs_from_repo "$FETCH_REPO" common.sh system.sh docker.sh github.sh
+    install_shared_libs_from_repo "PasarGuard/scripts" common.sh system.sh docker.sh github.sh
     
     # Remove old file if it exists
     if [ -f "$TARGET_PATH" ]; then
@@ -720,7 +720,7 @@ read_and_save_file() {
 set_node_image_tag() {
     local tag="$1"
     local compose_file="$2"
-    yq eval ".services[\"node\"].image = \"sellerrest/pasarguard-node:${tag}\"" -i "$compose_file"
+    yq eval ".services[\"node\"].image = (.services[\"node\"].image | sub(\"(:[^/:]*)?$\"; \":${tag}\"))" -i "$compose_file"
 }
 
 # Point a fresh install's compose file at the requested image tag. latest is the
@@ -745,7 +745,7 @@ set_install_image_tag() {
 # Download compose files, set up certificates, configure .env, and deploy the node.
 install_node() {
     local node_version=$1
-    FILES_URL_PREFIX="https://raw.githubusercontent.com/sellerrest/node/main"
+    FILES_URL_PREFIX="https://raw.githubusercontent.com/PasarGuard/node/main"
     COMPOSE_FILES_URL_PREFIX="https://raw.githubusercontent.com/sellerrest/node/main/docker-compose"
     colorized_echo blue "Creating directories..."
     colorized_echo cyan "  Command: mkdir -p $DATA_DIR $DATA_DIR/certs $APP_DIR"
@@ -1009,7 +1009,7 @@ update_node_script() {
     local backup_dir
     backup_dir=$(backup_scripts)
 
-    if ! install_shared_libs_from_repo "$FETCH_REPO" common.sh system.sh docker.sh github.sh; then
+    if ! install_shared_libs_from_repo "PasarGuard/scripts" common.sh system.sh docker.sh github.sh; then
         colorized_echo red "Failed to update shared libraries. Restoring from backup..."
         restore_scripts "$backup_dir"
         cleanup_backup "$backup_dir"
@@ -1029,16 +1029,7 @@ update_node_script() {
 
 # Pull latest Docker images for the node services.
 update_node() {
-    if ! command -v yq >/dev/null 2>&1; then
-        install_yq
-    fi
-    local current
-    current=$(yq eval -r '.services.node.image' "$COMPOSE_FILE")
-    case "$current" in
-        sellerrest/pasarguard-node:*) ;;
-        *) set_node_image_tag latest "$COMPOSE_FILE" ;;
-    esac
-    $COMPOSE -f "$COMPOSE_FILE" -p "$APP_NAME" pull
+    $COMPOSE -f $COMPOSE_FILE -p "$APP_NAME" pull
 }
 
 # Check if node application directory exists.
@@ -1065,9 +1056,6 @@ sync_env_ssl_paths() {
         return
     fi
     if [ ! -f "$ENV_FILE" ]; then
-        return
-    fi
-    if [ -f "$COMPOSE_FILE" ] && grep -q "${DATA_DIR}:/var/lib/pg-node" "$COMPOSE_FILE"; then
         return
     fi
     local desired_cert="${DATA_DIR}/certs/ssl_cert.pem"
@@ -1106,16 +1094,79 @@ is_node_up() {
 #   node_version - for pre-release, set to the newer of the latest stable and latest pre-release tags.
 # Returns:
 #   0 if the version can be used, 1 otherwise.
-# Our Docker repository publishes latest and full source commit SHA tags.
 check_node_version_exists() {
-    [[ "$1" == latest || "$1" =~ ^[0-9a-f]{40}$ ]]
-}
-
-validate_node_version() {
-    if ! check_node_version_exists "$node_version"; then
-        colorized_echo red "Use latest or a full commit SHA from sellerrest/node. Upstream/dev releases are not installed by this CLI."
+    local version=$1
+    local repo_url="https://api.github.com/repos/PasarGuard/node/releases"
+    # dev is the Docker image built from the node dev branch, not a GitHub release
+    if [ "$version" == "dev" ]; then
+        return 0
+    fi
+    if [ "$version" == "latest" ]; then
+        local latest_tag=$(curl -s ${repo_url}/latest | jq -r '.tag_name')
+        # Check if there is any stable release of  node v1
+        if [ "$latest_tag" == "null" ]; then
+            return 1
+        fi
+        return 0
+    fi
+    if [ "$version" == "pre-release" ]; then
+        local latest_stable_tag=$(curl -s "$repo_url/latest" | jq -r '.tag_name')
+        local latest_pre_release_tag=$(curl -s "$repo_url" | jq -r '[.[] | select(.prerelease == true)][0].tag_name')
+        # An unreachable or rate-limited API leaves these empty; treat that like "no release"
+        [ -n "$latest_stable_tag" ] || latest_stable_tag="null"
+        [ -n "$latest_pre_release_tag" ] || latest_pre_release_tag="null"
+        if [ "$latest_stable_tag" == "null" ] && [ "$latest_pre_release_tag" == "null" ]; then
+            return 1 # No releases found at all
+        elif [ "$latest_stable_tag" == "null" ]; then
+            node_version=$latest_pre_release_tag
+        elif [ "$latest_pre_release_tag" == "null" ]; then
+            node_version=$latest_stable_tag
+        else
+            # sort -V puts v1.0.0-rc.1 after v1.0.0, which would pick an older release
+            # candidate over the stable release it led to. Compare the base versions
+            # (the part before the first "-") instead: a pre-release wins only when its
+            # base is newer, so the result does not depend on which sort -V is installed.
+            local stable_base="${latest_stable_tag%%-*}"
+            local pre_release_base="${latest_pre_release_tag%%-*}"
+            local newest_base
+            newest_base=$(printf "%s\n" "$stable_base" "$pre_release_base" | sort -V | tail -n 1)
+            if [ "$pre_release_base" != "$stable_base" ] && [ "$newest_base" = "$pre_release_base" ]; then
+                node_version=$latest_pre_release_tag
+            else
+                node_version=$latest_stable_tag
+            fi
+        fi
+        return 0
+    fi
+    # Check if the repos contains the version tag
+    if curl -s -o /dev/null -w "%{http_code}" "${repo_url}/tags/${version}" | grep -q "^200$"; then
+        return 0
+    else
         return 1
     fi
+}
+
+# Validate node_version (format, then GitHub release) and print why it cannot be used.
+# Globals:
+#   node_version - the requested version; pre-release is resolved to a release tag.
+# Returns:
+#   0 if the version can be used, 1 otherwise.
+validate_node_version() {
+    if ! [[ "$node_version" == "latest" || "$node_version" == "pre-release" || "$node_version" == "dev" || "$node_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        colorized_echo red "✗ Invalid version format. Please enter a valid version (e.g. v1.0.0)"
+        return 1
+    fi
+    if ! check_node_version_exists "$node_version"; then
+        colorized_echo red "✗ Version $node_version does not exist. Please enter a valid version (e.g. v0.1.2)"
+        return 1
+    fi
+    # Never hand an empty or malformed resolved tag to the compose rewrite
+    local release_tag_regex='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+    if ! [[ "$node_version" == "latest" || "$node_version" == "dev" || "$node_version" =~ $release_tag_regex ]]; then
+        colorized_echo red "✗ Could not resolve a node release tag (got '$node_version'). Check that api.github.com is reachable."
+        return 1
+    fi
+    return 0
 }
 
 # Warn that the dev image is an unreleased build and how to leave it.
@@ -1253,7 +1304,7 @@ install_command() {
         exit 1
     fi
     colorized_echo cyan "================================"
-    colorized_echo cyan "Installing Vexus PasarGuard Node (sellerrest fork)"
+    colorized_echo cyan "Installing PasarGuard Node"
     colorized_echo cyan "Version: $node_version"
     colorized_echo cyan "================================"
     if [ "$node_version" == "dev" ]; then
@@ -2194,14 +2245,17 @@ usage() {
     colorized_echo yellow "  --no-restart-service    $(tput sgr0)✓  Skip restarting systemd service"
     colorized_echo cyan "Update Options:"
     colorized_echo yellow "  --no-update-service     $(tput sgr0)✓  Skip updating systemd service"
-    colorized_echo yellow "  -v, --version VERSION   $(tput sgr0)✓  Switch to a latest or full fork commit SHA"
+    colorized_echo yellow "  --dev                   $(tput sgr0)✓  Switch to the dev image (unreleased, for testing)"
+    colorized_echo yellow "  -v, --version VERSION   $(tput sgr0)✓  Switch to a release tag, latest or pre-release"
     colorized_echo cyan "Geofiles Options:"
     colorized_echo yellow "  iran | russia | china   $(tput sgr0)✓  Region to download (default: iran; also ir/ru/cn, --iran/--russia/--china)"
     colorized_echo cyan "Uninstall Options:"
     colorized_echo yellow "  -y, --yes               $(tput sgr0)✓  Auto-confirm uninstall and data removal"
     colorized_echo yellow "  --name NAME             $(tput sgr0)✓  Uninstall specific node instance"
     colorized_echo cyan "Install Options:"
-    colorized_echo yellow "  -v, --version VERSION   $(tput sgr0)✓  Install latest or full fork commit SHA"
+    colorized_echo yellow "  -v, --version VERSION   $(tput sgr0)✓  Install specific version"
+    colorized_echo yellow "  --pre-release           $(tput sgr0)✓  Install pre-release version"
+    colorized_echo yellow "  --dev                   $(tput sgr0)✓  Install the dev image (unreleased, for testing)"
     colorized_echo yellow "  --name NAME             $(tput sgr0)✓  Install with custom name"
     colorized_echo yellow "  --override              $(tput sgr0)✓  Override existing installation"
     colorized_echo yellow "  --api-key KEY           $(tput sgr0)✓  Set API Key"
@@ -2450,7 +2504,7 @@ pg_node_main() {
     # Bring existing env SSL paths in line with the current APP_NAME (safe no-op if not installed/default)
     sync_env_ssl_paths
 
-    case "${1:-help}" in
+    case "$1" in
     install)
         shift
         install_command "$@"

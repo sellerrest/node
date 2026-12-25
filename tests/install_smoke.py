@@ -15,40 +15,16 @@ curl() { printf '203.0.113.10'; }
 export PG_NODE_SOURCE_ONLY=true
 source "$CLI_ROOT/pg-node.sh"
 # Nothing below may touch a real installation.
+APP_NAME=pg-node
 APP_DIR="$TEST_DIR/app"; DATA_DIR="$TEST_DIR/data"
 COMPOSE_FILE="$APP_DIR/docker-compose.yml"; ENV_FILE="$APP_DIR/.env"
 mkdir -p "$APP_DIR" "$DATA_DIR"
 usage > "$TEST_DIR/help"
 grep -q 'core-update' "$TEST_DIR/help"
 grep -q 'renew-cert' "$TEST_DIR/help"
-node_version=latest; validate_node_version
-node_version=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; validate_node_version
-node_version=v0.5.4; if validate_node_version; then exit 10; fi
-node_version=dev; if validate_node_version; then exit 11; fi
-node_version=pre-release; if validate_node_version; then exit 12; fi
-# Updating selects only the fork and leaves all secrets alone.
-printf 'API_KEY=keep-this-key\nSSL_CERT_FILE=/var/lib/pg-node/certs/ssl_cert.pem\n' > "$ENV_FILE"
-cp "$ENV_FILE" "$TEST_DIR/before-env"
-printf 'unchanged' > "$DATA_DIR/cert"
-yq() {
- if [ "$2" = '-r' ]; then printf '%s\n' "$MOCK_IMAGE"; else printf '%s\n' "$*" >> "$TEST_DIR/yq"; fi
-}
-mock_compose() { printf '%s\n' "$*" >> "$TEST_DIR/docker"; }
-COMPOSE=mock_compose
-MOCK_IMAGE=pasarguard/node:latest
-update_node
-grep -q 'sellerrest/pasarguard-node:latest' "$TEST_DIR/yq"
-cmp "$ENV_FILE" "$TEST_DIR/before-env"
-[ "$(cat "$DATA_DIR/cert")" = unchanged ]
-rm "$TEST_DIR/yq"
-MOCK_IMAGE=sellerrest/pasarguard-node:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-update_node
-[ ! -f "$TEST_DIR/yq" ]
-# Keep old minimal installer certificate paths matching its container mount.
-APP_NAME=vexus-pg-node
-printf 'volumes: [%s:/var/lib/pg-node]\n' "$DATA_DIR" > "$COMPOSE_FILE"
-sync_env_ssl_paths
-cmp "$ENV_FILE" "$TEST_DIR/before-env"
+# Original version handling remains intact, including upstream release validation.
+node_version=invalid
+if validate_node_version; then exit 10; fi
 # Dispatch reaches the original CLI commands with arguments intact.
 status_command() { echo status; }
 logs_command() { echo "logs $*"; }
@@ -60,7 +36,22 @@ edit_command() { echo edit; }
 [ "$(pg_node_main edit)" = edit ]
 grep -q 'image: sellerrest/pasarguard-node:latest' "$CLI_ROOT/docker-compose/node.yml"
 [ "$FETCH_REPO" = sellerrest/node ]
-echo 'Full CLI checks passed: commands, fork-only updates, pinned versions, secrets preservation.'
+echo 'Full CLI checks passed: commands, original dispatch and help.'
 ''')
     env = dict(os.environ, CLI_ROOT=str(root), TEST_DIR=str(work))
     subprocess.run(['bash', str(script)], env=env, check=True)
+
+# Prove that all upstream behaviour is unchanged: reverse only the seven
+# repository/image-related line replacements and compare the complete script.
+import hashlib
+expected = 'bed5b45e49304106cbd7709930b83bcf47f29322ff0c69bc9bc28133e8547595'
+lib_hashes = {'common.sh': '5e922a3f0124e79ceb84287e81881d900b8d7c348b5c35f89d15f8e9b0fcbd94', 'docker.sh': '0de3b5d1ed4e26ba4097d82567a607436cdad57b50453d286d258dca2caffe31', 'github.sh': '3dff27cd5f869b12a9043084d9c023aec3718bde34b91e492a65fa28c668c7ec', 'system.sh': '25a665482b42af1d4322f1b1d7dbd4954679eaf38416a75d167d07272fe49243'}
+text = (root / 'pg-node.sh').read_text(encoding='utf-8')
+text = text.replace('FETCH_REPO="sellerrest/node"', 'FETCH_REPO="PasarGuard/scripts"')
+text = text.replace('install_shared_libs_from_repo "PasarGuard/scripts"', 'install_shared_libs_from_repo "$FETCH_REPO"')
+text = text.replace('COMPOSE_FILES_URL_PREFIX="https://raw.githubusercontent.com/sellerrest/node/main/docker-compose"', 'COMPOSE_FILES_URL_PREFIX="https://raw.githubusercontent.com/PasarGuard/scripts/main/docker-compose"')
+text = text.replace('sellerrest\\/pasarguard-node(:|$)', 'pasarguard\\/node(:|$)').replace('sellerrest/pasarguard-node images', 'pasarguard/node images')
+assert hashlib.sha256(text.encode()).hexdigest() == expected, 'Unexpected changes to upstream CLI'
+for name, digest in lib_hashes.items():
+    assert hashlib.sha256((root / 'lib' / name).read_bytes()).hexdigest() == digest, name
+print('Exact upstream CLI and unmodified shared libraries verified.')

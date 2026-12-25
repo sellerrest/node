@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-SHARED_LIB_INSTALL_DIR="${SHARED_LIB_INSTALL_DIR:-/usr/local/lib/vexus-pg-scripts/lib}"
+SHARED_LIB_INSTALL_DIR="${SHARED_LIB_INSTALL_DIR:-/usr/local/lib/pasarguard-scripts/lib}"
 
 # Build the raw GitHub content URL for a path in a given repository.
 github_raw_url() {
