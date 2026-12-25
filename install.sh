@@ -46,13 +46,19 @@ if [[ -z "$REF" ]]; then
         sed -n 's/^  "sha": "\([0-9a-f]*\)",$/\1/p' | head -n 1)
 fi
 [[ "$REF" =~ ^[0-9a-f]{40}$ ]] || { echo 'Cannot resolve fork commit; use FORK_REF=<40-character SHA>.' >&2; exit 1; }
-echo "Building Vexus PasarGuard Node from $REPO@$REF (first build takes several minutes)."
-curl -fsSL --retry 3 "https://codeload.github.com/$REPO/tar.gz/$REF" -o "$WORK/source.tar.gz"
-mkdir "$WORK/source"
-tar -xzf "$WORK/source.tar.gz" --strip-components=1 -C "$WORK/source"
-IMAGE="vexus-pg-node:fork-$REF"
-# Complete the build before touching an existing running installation.
-docker build --label "org.opencontainers.image.revision=$REF" -t "$IMAGE" "$WORK/source"
+IMAGE="sellerrest/pasarguard-node:$REF"
+echo "Installing Vexus PasarGuard Node: $REPO@$REF"
+if docker pull "$IMAGE"; then
+    echo 'Downloaded the prebuilt Vexus fork image.'
+else
+    echo 'Prebuilt image is not available yet; building this exact fork commit locally.'
+    curl -fsSL --retry 3 "https://codeload.github.com/$REPO/tar.gz/$REF" -o "$WORK/source.tar.gz"
+    mkdir "$WORK/source"
+    tar -xzf "$WORK/source.tar.gz" --strip-components=1 -C "$WORK/source"
+    IMAGE="vexus-pg-node:fork-$REF"
+    # Complete the build before touching an existing running installation.
+    docker build --label "org.opencontainers.image.revision=$REF" -t "$IMAGE" "$WORK/source"
+fi
 
 mkdir -p "$APP_DIR" "$DATA_DIR/certs"
 if [[ ! -f "$APP_DIR/.env" ]]; then
