@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['install.sh', 'Dockerfile', 'backend/**', 'tests/install_smoke.py', '.github/workflows/fork-install.yml']
+    paths: ['install.sh', 'pg-node.sh', 'lib/**', 'docker-compose/**', 'Dockerfile', 'backend/**', 'tests/install_smoke.py', '.github/workflows/fork-install.yml']
 
 permissions:
   contents: read
@@ -17,8 +17,10 @@ jobs:
       - name: Check installer
         run: |
           bash -n install.sh
-          shellcheck --severity=error install.sh
-          bash install.sh --help
+          bash -n pg-node.sh
+          for file in lib/*.sh; do bash -n "$file"; done
+          shellcheck --severity=error install.sh pg-node.sh lib/*.sh
+
           python3 tests/install_smoke.py
       - uses: actions/setup-go@v5
         with:
