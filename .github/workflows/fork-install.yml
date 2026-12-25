@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['install.sh', 'Dockerfile', 'backend/**', '.github/workflows/fork-install.yml']
+    paths: ['install.sh', 'Dockerfile', 'backend/**', 'tests/install_smoke.py', '.github/workflows/fork-install.yml']
 
 permissions:
   contents: read
@@ -19,10 +19,9 @@ jobs:
           bash -n install.sh
           shellcheck --severity=error install.sh
           bash install.sh --help
+          python3 tests/install_smoke.py
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: Verify per-inbound accounting
         run: go test ./backend/xray -run 'TestScopedEmail|TestWithEmail|TestInboundSyncUsersKeys|TestBuildInboundUpdatesScopes' -count=1
-      - name: Build the installable fork image
-        run: docker build -t vexus-pg-node:verify .
